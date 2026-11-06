@@ -251,6 +251,12 @@
     display: none !important;
   }
 
+  /* 明細を刷るときは印刷専用ポータル以外を全部隠す。ダイアログや確認・通知は body 直下の別ポータルに出るので、
+     #root を隠しても残り、閉じる途中のダイアログが暗い幕ごと明細の上に刷られていた。 */
+  body:has(> #payroll-print-root) > *:not(#payroll-print-root) {
+    display: none !important;
+  }
+
   /* 印刷専用ポータルのみ表示（単票） */
   #payroll-print-root {
     display: block !important;
