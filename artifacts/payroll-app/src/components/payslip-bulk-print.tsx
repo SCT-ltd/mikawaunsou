@@ -242,13 +242,10 @@ export function PayslipBulkPrint({
     style.setAttribute("data-print-2up", "");
     style.textContent =
       "@media print { @page { size: A4 portrait; margin: 6mm; } }" +
-      // 2人が並ぶ紙の、上下の明細の間に引く切り取り線（点線＋鋏）
+      // 2人が並ぶ紙の、上下の明細の間に引く切り取り線（点線だけ。「✂ 切り取り線」の字と絵は要らないとのことで外した）
       "[data-stack-item][data-cut]{position:relative}" +
       "[data-stack-item][data-cut]::after{content:\"\";position:absolute;left:0;right:0;" +
-      "bottom:calc(var(--cut) * -1);border-top:0.35mm dashed #8a8a8a}" +
-      "[data-stack-item][data-cut]::before{content:\"✂ 切り取り線\";position:absolute;left:3mm;" +
-      "bottom:calc(var(--cut) * -1 + 0.8mm);color:#7a7a7a;" +
-      "font-size:3mm;line-height:3.8mm;white-space:nowrap}";
+      "bottom:calc(var(--cut) * -1);border-top:0.35mm dashed #8a8a8a}";
     document.head.appendChild(style);
     return () => style.remove();
   }, [layout]);
