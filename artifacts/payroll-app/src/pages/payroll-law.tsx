@@ -397,7 +397,7 @@ function YearendTab() {
 
 // ── 賞与 ───────────────────────────────────────────────────────────
 
-interface BonusRow { id: number; employeeId: number; employeeName: string; payDate: string; amount: number; periodMonths: number; standardBonus: number; healthStandard: number; pensionStandard: number; healthInsurance: number; childcareSupportContribution: number; pension: number; employmentInsurance: number; incomeTax: number | null; netAmount: number | null; incomeTaxMethod: string | null; status: string }
+interface BonusRow { id: number; employeeId: number; employeeName: string; payDate: string; amount: number; periodMonths: number; standardBonus: number; healthStandard: number; pensionStandard: number; healthInsurance: number; childcareSupportContribution: number; pension: number; employmentInsurance: number; skipEmploymentInsurance: boolean; incomeTax: number | null; netAmount: number | null; incomeTaxMethod: string | null; status: string }
 
 function BonusTab() {
   const { toast } = useToast();
@@ -420,11 +420,18 @@ function BonusTab() {
       reload();
     } catch (e) { toast({ title: "できませんでした", description: (e as Error).message, variant: "destructive" }); }
   }
+  async function setSkipEi(b: BonusRow, skip: boolean) {
+    try {
+      await put(`/bonuses/${b.id}`, { skipEmploymentInsurance: skip });
+      toast({ title: skip ? "この賞与では雇用保険を引きません" : "この賞与でも雇用保険を引きます", description: "所得税と差引も計算し直しました。" });
+      reload();
+    } catch (e) { toast({ title: "できませんでした", description: (e as Error).message, variant: "destructive" }); }
+  }
   return (
     <Card>
       <CardHeader><CardTitle className="text-base">賞与</CardTitle>
         <CardDescription>標準賞与額＝1,000円未満切り捨て。上限は健康保険＝年度（4月〜翌3月）の累計573万円、厚生年金＝1回150万円。雇用保険は賞与の額×料率。
-          源泉税は「賞与に対する源泉徴収税額の算出率の表」（会社設定に入れる）× 社会保険料控除後の賞与。前月に給与が無い・賞与が前月の給与の10倍を超えるときは月額表で計算します（所得税法186条）。
+          雇用保険が無い人は「-」と出ます。所得税は「賞与に対する源泉徴収税額の算出率の表」（会社設定に入れる）× 社会保険料控除後の賞与。前月に給与が無い・賞与が前月の給与の10倍を超えるときは月額表で計算します（所得税法186条）。
           {data && !data.hasRateTable && <strong className="text-red-600">　算出率の表が会社設定に入っていません。</strong>}</CardDescription></CardHeader>
       <CardContent className="space-y-3">
         <div className="flex gap-2 items-center"><YearInput value={year} onChange={setYear} />
@@ -440,11 +447,13 @@ function BonusTab() {
           <Button onClick={add} disabled={!inp.employeeId || !inp.amount}>計算して作る</Button>
         </div>
         <div className="overflow-auto"><table className="min-w-full">
-          <thead><tr>{["氏名", "支給日", "賞与", "標準賞与額（健保/厚年）", "健保", "子育て支援金", "厚年", "雇用保険", "源泉税", "差引", "状態", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead><tr>{["氏名", "支給日", "賞与", "標準賞与額（健保/厚年）", "健保", "子育て支援金", "厚年", "雇用保険", "所得税", "差引", "状態", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody>{data?.bonuses.map((b) => (
             <tr key={b.id}><td className={td}>{b.employeeName}</td><td className={td}>{b.payDate}</td><td className={tdn}>{yen(b.amount)}</td>
               <td className={tdn}>{yen(b.healthStandard)} / {yen(b.pensionStandard)}</td><td className={tdn}>{yen(b.healthInsurance)}</td><td className={tdn}>{yen(b.childcareSupportContribution)}</td>
-              <td className={tdn}>{yen(b.pension)}</td><td className={tdn}>{yen(b.employmentInsurance)}</td>
+              <td className={tdn}>{yen(b.pension)}</td><td className={tdn}>{b.employmentInsurance > 0 ? yen(b.employmentInsurance) : "-"}
+                {b.status !== "confirmed" && (b.employmentInsurance > 0 || b.skipEmploymentInsurance) &&
+                  <button type="button" className="block ml-auto text-xs text-blue-700 dark:text-blue-300 underline" onClick={() => setSkipEi(b, !b.skipEmploymentInsurance)}>{b.skipEmploymentInsurance ? "引くに戻す" : "引かない"}</button>}</td>
               <td className={tdn}>{b.incomeTax === null ? <span className="text-red-600">未計算</span> : yen(b.incomeTax)}{b.incomeTaxMethod === "monthly" && "（月額表）"}</td>
               <td className={tdn}>{yen(b.netAmount)}</td><td className={td}>{b.status === "confirmed" ? "確定" : "未確定"}</td>
               <td className={td}>{b.status === "confirmed"

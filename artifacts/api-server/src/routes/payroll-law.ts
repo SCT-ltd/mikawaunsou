@@ -368,7 +368,7 @@ function rateTableOf(c: { bonusTaxRateTable?: string | null } | null): BonusRate
 }
 
 /** 賞与の計算（保存はしない）。保存・再計算の両方で使う。 */
-async function computeBonus(employeeId: number, payDate: string, amount: number, periodMonths: number, excludeBonusId?: number) {
+async function computeBonus(employeeId: number, payDate: string, amount: number, periodMonths: number, skipEmploymentInsurance: boolean, excludeBonusId?: number) {
   const [e] = await db.select().from(employeesTable).where(eq(employeesTable.id, employeeId));
   if (!e) throw Object.assign(new Error("社員が見つかりません。"), { status: 404 });
   const company = await companyRow();
@@ -397,7 +397,7 @@ async function computeBonus(employeeId: number, payDate: string, amount: number,
     careInsuranceApplied: e.careInsuranceApplied ?? false,
     pensionApplied: pensionAppliedFor(e.pensionApplied, e.dateOfBirth, py, pm),
     healthApplied: healthAppliedFor(e.healthInsuranceMode, e.dateOfBirth, py, pm),
-    employmentInsuranceApplied: e.employmentInsuranceApplied ?? true,
+    employmentInsuranceApplied: (e.employmentInsuranceApplied ?? true) && !skipEmploymentInsurance,
     rates,
     employmentInsuranceRate: rates.employmentInsuranceRate,
     ...flags,
@@ -415,7 +415,7 @@ function bonusInput(b: Record<string, unknown>) {
   const amount = Number(b.amount);
   const periodMonths = intQ(b.periodMonths ?? 6, 1, 12) ?? 6;
   if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(payDate) || !Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return null;
-  return { employeeId, payDate, amount, periodMonths, note: String(b.note ?? "").slice(0, 200) || null };
+  return { employeeId, payDate, amount, periodMonths, skipEmploymentInsurance: b.skipEmploymentInsurance === true, note: String(b.note ?? "").slice(0, 200) || null };
 }
 
 router.get("/payroll-law/bonuses", async (req, res) => {
@@ -429,7 +429,7 @@ router.get("/payroll-law/bonuses", async (req, res) => {
 router.post("/payroll-law/bonuses/preview", async (req, res) => {
   const i = bonusInput(req.body ?? {});
   if (!i) return res.status(400).json({ error: "社員・支給日・金額（円）を入れてください。" });
-  try { return res.json(await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths)); }
+  try { return res.json(await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths, i.skipEmploymentInsurance)); }
   catch (e) { return res.status((e as { status?: number }).status ?? 500).json({ error: (e as Error).message }); }
 });
 
@@ -442,8 +442,8 @@ const bonusRow = (r: Awaited<ReturnType<typeof computeBonus>>["result"]) => ({
 router.post("/payroll-law/bonuses", async (req, res) => {
   const i = bonusInput(req.body ?? {});
   if (!i) return res.status(400).json({ error: "社員・支給日・金額（円）を入れてください。" });
-  const c = await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths);
-  const [row] = await db.insert(bonusPaymentsTable).values({ employeeId: i.employeeId, payDate: i.payDate, amount: i.amount, periodMonths: i.periodMonths, note: i.note, ...bonusRow(c.result) }).returning();
+  const c = await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths, i.skipEmploymentInsurance);
+  const [row] = await db.insert(bonusPaymentsTable).values({ employeeId: i.employeeId, payDate: i.payDate, amount: i.amount, periodMonths: i.periodMonths, skipEmploymentInsurance: i.skipEmploymentInsurance, note: i.note, ...bonusRow(c.result) }).returning();
   await audit(req, "bonus.create", `bonus:${row!.id}`, { employee: c.employee.name, payDate: i.payDate, amount: i.amount });
   return res.json({ ...row, incomeTaxError: c.result.incomeTaxError });
 });
@@ -455,8 +455,8 @@ router.put("/payroll-law/bonuses/:id", async (req, res) => {
   if (cur.status === "confirmed") return res.status(409).json({ error: "確定済みの賞与は計算し直せません。先に確定を解除してください。" });
   const i = bonusInput({ ...cur, ...(req.body ?? {}), employeeId: cur.employeeId });
   if (!i) return res.status(400).json({ error: "支給日・金額（円）を入れてください。" });
-  const c = await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths, id!);
-  const [row] = await db.update(bonusPaymentsTable).set({ payDate: i.payDate, amount: i.amount, periodMonths: i.periodMonths, note: i.note, ...bonusRow(c.result), updatedAt: new Date() })
+  const c = await computeBonus(i.employeeId, i.payDate, i.amount, i.periodMonths, i.skipEmploymentInsurance, id!);
+  const [row] = await db.update(bonusPaymentsTable).set({ payDate: i.payDate, amount: i.amount, periodMonths: i.periodMonths, skipEmploymentInsurance: i.skipEmploymentInsurance, note: i.note, ...bonusRow(c.result), updatedAt: new Date() })
     .where(and(eq(bonusPaymentsTable.id, id!), eq(bonusPaymentsTable.status, "draft"))).returning();
   if (!row) return res.status(409).json({ error: "確定済みの賞与は計算し直せません。" });
   return res.json({ ...row, incomeTaxError: c.result.incomeTaxError });
@@ -466,7 +466,7 @@ async function setBonusStatus(req: import("express").Request, res: Response, con
   const id = intQ(req.params.id, 1, 1e9);
   const [cur] = id ? await db.select().from(bonusPaymentsTable).where(eq(bonusPaymentsTable.id, id)) : [];
   if (!cur) return res.status(404).json({ error: "賞与の明細が見つかりません。" });
-  if (confirm && cur.incomeTax === null) return res.status(400).json({ error: "源泉所得税が計算できていないため確定できません（算出率の表を会社設定に入れてください）。" });
+  if (confirm && cur.incomeTax === null) return res.status(400).json({ error: "所得税が計算できていないため確定できません（算出率の表を会社設定に入れてください）。" });
   const [row] = await db.update(bonusPaymentsTable).set({ status: confirm ? "confirmed" : "draft", updatedAt: new Date() }).where(eq(bonusPaymentsTable.id, id!)).returning();
   await audit(req, confirm ? "bonus.confirm" : "bonus.unconfirm", `bonus:${id}`, { amount: cur.amount, payDate: cur.payDate });
   return res.json(row);
@@ -488,7 +488,7 @@ router.get("/payroll-law/bonuses/report.csv", async (req, res) => {
   const year = intQ(req.query.year, 2000, 2100) ?? new Date().getFullYear();
   const rows = await db.select({ b: bonusPaymentsTable, e: employeesTable }).from(bonusPaymentsTable)
     .innerJoin(employeesTable, eq(bonusPaymentsTable.employeeId, employeesTable.id)).orderBy(asc(bonusPaymentsTable.payDate));
-  const table: unknown[][] = [["社員番号", "氏名", "生年月日", "支給日", "賞与額（通貨）", "標準賞与額（健保・1,000円未満切り捨て・年度573万円まで）", "標準賞与額（厚年・1回150万円まで）", "健康保険料", "子ども・子育て支援金", "厚生年金保険料", "雇用保険料", "源泉所得税", "差引支給額", "状態"]];
+  const table: unknown[][] = [["社員番号", "氏名", "生年月日", "支給日", "賞与額（通貨）", "標準賞与額（健保・1,000円未満切り捨て・年度573万円まで）", "標準賞与額（厚年・1回150万円まで）", "健康保険料", "子ども・子育て支援金", "厚生年金保険料", "雇用保険料", "所得税", "差引支給額", "状態"]];
   for (const { b, e } of rows.filter((r) => String(r.b.payDate).startsWith(`${year}-`))) {
     table.push([e.employeeCode, nameOf(e.name), e.dateOfBirth ?? "", b.payDate, b.amount, b.healthStandard, b.pensionStandard, b.healthInsurance, b.childcareSupportContribution, b.pension, b.employmentInsurance, b.incomeTax ?? "未計算", b.netAmount ?? "", b.status === "confirmed" ? "確定" : "未確定"]);
   }
