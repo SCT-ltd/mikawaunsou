@@ -118,15 +118,20 @@ powershell -File deploy/update-nas.ps1 -Only api    # バックエンドだけ�
 
 やっていること:
 
-1. 開発機で `linux/amd64` のイメージをビルド（NAS は x86_64 の Synology）
-2. `docker save | gzip` → SCP で NAS へ転送
-3. NAS で `docker load` → `docker compose up -d --force-recreate`
-4. **インターネット経由で疎通検証**（QRが開く / 管理APIが 403 / 管理ホストが Access へ転送）。1つでも落ちたら失敗で終わる
+1. 開発機で直接ビルド（**開発機に Docker は要らない**。Node と pnpm だけ）。型の確認とテストも通す
+2. できあがったものだけ（数MB）を SSH で NAS へ送る
+3. DB の控えを取り、NAS の docker が土台のイメージに重ねて包む（`deploy/Dockerfile.nas`・COPY だけ）
+4. 起動できる形かを確かめてから `:latest` にし、いまの版は `:prev` に残して入れ替える
+5. **インターネット経由で疎通検証**（QRが開く / 管理APIが 403 など）。1つでも落ちたら失敗で終わる
 
-NAS 上でビルドしないのは、Celeron の NAS でモノレポをビルドし直すより
-**開発機で検証したイメージをそのまま動かす方が確実で速い**ため。
+```powershell
+powershell -File deploy/update-nas.ps1 -BuildOnly   # 組み立てだけ試す（NAS には送らない）
+powershell -File deploy/update-nas.ps1 -Rollback    # ひとつ前の版に戻す
+```
 
-> パスワードを毎回聞かれたくないときは `$env:NAS_PASSWORD = "..."` を先に設定する。
+NAS で型の確認や vite を動かさないのは、空きメモリが少なく本番と取り合いになるため。
+NAS へは鍵（`~/.ssh/dreamticket_nas`）でつなぐので、パスワードは要らない。
+（2026-12-22 に変更。以前は開発機の Docker でイメージを作り docker save / load で運んでいた）
 
 ### DBスキーマを変えたとき
 
