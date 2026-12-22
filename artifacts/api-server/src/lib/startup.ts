@@ -72,8 +72,8 @@ const REQUIRED: Array<[string, string]> = [
   ["resident_tax_schedules", "collect_month"],
   ["paid_leave_adjustments", "days"],
   ["bonus_payments", "income_tax"],
-  // 2026-12-22-bonus-skip-ei.sql
-  ["bonus_payments", "skip_employment_insurance"],
+  // 2026-12-22-bonus-manual.sql
+  ["bonus_payments", "manual_amounts"],
   ["yearend_declarations", "data"],
   ["employment_insurance_settlements", "apply_month"],
 ];

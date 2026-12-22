@@ -266,6 +266,16 @@ test("賞与：標準賞与額は千円未満切り捨て・上限・月額表�
   assert.equal(t.incomeTax, Math.floor(t.afterInsurance * 0.02042));
 });
 
+test("賞与：控除を手で直す（入れた所だけ変わり、所得税は直した保険料で計算し直す）", () => {
+  const base = { careInsuranceApplied: false, pensionApplied: true, healthApplied: true, employmentInsuranceApplied: true, rates: R8, employmentInsuranceRate: 0.005, withholding: {}, periodMonths: 11, fiscalYearStandardBonusBefore: 0, prevMonthAfterInsurance: 255_930, rateTable: [{ from: 94_000, rates: [0.04084, 0, 0, 0, 0, 0, 0, 0] }] };
+  const auto = calcBonus({ ...base, amount: 150_000 });
+  assert.deepEqual([auto.employmentInsurance, auto.incomeTax, auto.netAmount], [750, 5226, 122_738]);
+  const m = calcBonus({ ...base, amount: 150_000, manual: { employmentInsurance: 1425 } });
+  assert.deepEqual([m.healthInsurance, m.pension, m.employmentInsurance, m.afterInsurance, m.incomeTax, m.netAmount], [auto.healthInsurance, auto.pension, 1425, 127_289, 5198, 122_091]);
+  const z = calcBonus({ ...base, amount: 30_000, manual: { healthInsurance: 0, childcareSupportContribution: 0, pension: 0, incomeTax: 0 } });
+  assert.deepEqual([z.employmentInsurance, z.incomeTaxMethod, z.netAmount], [150, "manual", 29_850]);
+});
+
 test("住民税：6月分は5月分の明細から", () => {
   assert.deepEqual(residentTaxCollectMonth(2026, 5), { year: 2026, month: 6 });
   assert.deepEqual(residentTaxCollectMonth(2026, 12), { year: 2027, month: 1 });

@@ -836,7 +836,19 @@ export interface BonusRateRow {
   rates: number[];
 }
 
+/** 賞与の控除のうち、事務所が手で決めた額（円）。入っていない項目は自動計算のまま */
+export interface BonusManualAmounts {
+  healthInsurance?: number;
+  childcareSupportContribution?: number;
+  pension?: number;
+  employmentInsurance?: number;
+  incomeTax?: number;
+}
+export const BONUS_MANUAL_KEYS = ["healthInsurance", "childcareSupportContribution", "pension", "employmentInsurance", "incomeTax"] as const;
+
 export interface BonusInput {
+  /** 手で決めた額。所得税は、手で直したあとの保険料を引いた額から計算する */
+  manual?: BonusManualAmounts;
   amount: number;
   /** その年度（4月〜翌3月）に、この賞与より前に払った標準賞与額の合計（健康保険の上限573万円用） */
   fiscalYearStandardBonusBefore: number;
@@ -869,7 +881,7 @@ export interface BonusResult {
   employmentInsurance: number;
   afterInsurance: number;
   incomeTax: number | null;
-  incomeTaxMethod: "rate" | "monthly" | "none";
+  incomeTaxMethod: "rate" | "monthly" | "none" | "manual";
   incomeTaxError?: string;
   netAmount: number | null;
 }
@@ -885,16 +897,20 @@ export function calcBonus(i: BonusInput): BonusResult {
   const social = !i.socialInsuranceExempt;
   const healthOn = social && i.healthApplied;
   const healthRate = i.careInsuranceApplied ? i.rates.healthWithCareEmployeeRate : i.rates.healthEmployeeRate;
-  const healthInsurance = healthOn ? round50sen(healthStandard * healthRate) : 0;
-  const childcareSupportContribution = healthOn ? round50sen(healthStandard * i.rates.childcareEmployeeRate) : 0;
-  const pension = social && i.pensionApplied ? round50sen(pensionStandard * i.rates.pensionEmployeeRate) : 0;
-  const employmentInsurance = i.employmentInsuranceExempt || !i.employmentInsuranceApplied ? 0 : round50sen(i.amount * i.employmentInsuranceRate);
+  const m = i.manual ?? {};
+  const healthInsurance = m.healthInsurance ?? (healthOn ? round50sen(healthStandard * healthRate) : 0);
+  const childcareSupportContribution = m.childcareSupportContribution ?? (healthOn ? round50sen(healthStandard * i.rates.childcareEmployeeRate) : 0);
+  const pension = m.pension ?? (social && i.pensionApplied ? round50sen(pensionStandard * i.rates.pensionEmployeeRate) : 0);
+  const employmentInsurance = m.employmentInsurance ?? (i.employmentInsuranceExempt || !i.employmentInsuranceApplied ? 0 : round50sen(i.amount * i.employmentInsuranceRate));
   const afterInsurance = i.amount - healthInsurance - childcareSupportContribution - pension - employmentInsurance;
 
   let incomeTax: number | null = 0;
   let incomeTaxMethod: BonusResult["incomeTaxMethod"] = "none";
   let incomeTaxError: string | undefined;
-  if (!i.incomeTaxExempt) {
+  if (m.incomeTax !== undefined) {
+    incomeTax = m.incomeTax;
+    incomeTaxMethod = "manual";
+  } else if (!i.incomeTaxExempt) {
     // 前月に給与が無い、または賞与（社保控除後）が前月の給与（社保控除後）の10倍を超える：月額表で計算（所得税法186条2項）
     if (i.prevMonthAfterInsurance <= 0 || afterInsurance > i.prevMonthAfterInsurance * 10) {
       incomeTaxMethod = "monthly";

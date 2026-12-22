@@ -1,4 +1,4 @@
-import { pgTable, serial, integer, doublePrecision, text, date, timestamp, unique, index, boolean } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, doublePrecision, text, date, timestamp, unique, index } from "drizzle-orm/pg-core";
 
 /**
  * 給与計算と法令まわりの表（2026-10-24 追加）。
@@ -50,8 +50,8 @@ export const bonusPaymentsTable = pgTable("bonus_payments", {
   childcareSupportContribution: doublePrecision("childcare_support_contribution").notNull().default(0),
   pension: doublePrecision("pension").notNull().default(0),
   employmentInsurance: doublePrecision("employment_insurance").notNull().default(0),
-  /** この賞与では雇用保険を引かない（事務所が選ぶ。再計算しても残る） */
-  skipEmploymentInsurance: boolean("skip_employment_insurance").notNull().default(false),
+  /** 手で決めた控除の額（JSON。無い項目は自動計算）。再計算しても残る。形は payroll-core の BonusManualAmounts */
+  manualAmounts: text("manual_amounts"),
   incomeTax: doublePrecision("income_tax"),
   netAmount: doublePrecision("net_amount"),
   /** rate＝算出率の表／monthly＝月額表で計算 */

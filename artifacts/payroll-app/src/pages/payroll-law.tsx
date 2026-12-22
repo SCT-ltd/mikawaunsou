@@ -397,13 +397,27 @@ function YearendTab() {
 
 // ── 賞与 ───────────────────────────────────────────────────────────
 
-interface BonusRow { id: number; employeeId: number; employeeName: string; payDate: string; amount: number; periodMonths: number; standardBonus: number; healthStandard: number; pensionStandard: number; healthInsurance: number; childcareSupportContribution: number; pension: number; employmentInsurance: number; skipEmploymentInsurance: boolean; incomeTax: number | null; netAmount: number | null; incomeTaxMethod: string | null; status: string }
+interface BonusRow { id: number; employeeId: number; employeeName: string; payDate: string; amount: number; periodMonths: number; standardBonus: number; healthStandard: number; pensionStandard: number; healthInsurance: number; childcareSupportContribution: number; pension: number; employmentInsurance: number; manualAmounts: string | null; incomeTax: number | null; netAmount: number | null; incomeTaxMethod: string | null; status: string }
+
+/** 手で直せる控除（画面の列の順） */
+const BONUS_EDIT = [
+  { key: "healthInsurance", label: "健康保険" },
+  { key: "childcareSupportContribution", label: "子育て支援金" },
+  { key: "pension", label: "厚生年金" },
+  { key: "employmentInsurance", label: "雇用保険" },
+  { key: "incomeTax", label: "所得税" },
+] as const;
+type BonusEditKey = (typeof BONUS_EDIT)[number]["key"];
+function manualOf(b: BonusRow): Partial<Record<BonusEditKey, number>> {
+  try { return b.manualAmounts ? JSON.parse(b.manualAmounts) as Partial<Record<BonusEditKey, number>> : {}; } catch { return {}; }
+}
 
 function BonusTab() {
   const { toast } = useToast();
   const [year, setYear] = useState(thisYear);
   const { data, reload } = useLoad<{ hasRateTable: boolean; bonuses: BonusRow[] }>(`/bonuses?year=${year}`);
   const emps = useLoad<LegalEmp[]>("/employees").data?.filter((e) => e.isActive) ?? [];
+  const [edit, setEdit] = useState<{ id: number; v: Record<BonusEditKey, string> } | null>(null);
   const [inp, setInp] = useState({ employeeId: 0, payDate: `${thisYear}-12-10`, amount: "", periodMonths: "6" });
   async function add() {
     try {
@@ -420,18 +434,29 @@ function BonusTab() {
       reload();
     } catch (e) { toast({ title: "できませんでした", description: (e as Error).message, variant: "destructive" }); }
   }
-  async function setSkipEi(b: BonusRow, skip: boolean) {
-    try {
-      await put(`/bonuses/${b.id}`, { skipEmploymentInsurance: skip });
-      toast({ title: skip ? "この賞与では雇用保険を引きません" : "この賞与でも雇用保険を引きます", description: "所得税と差引も計算し直しました。" });
-      reload();
-    } catch (e) { toast({ title: "できませんでした", description: (e as Error).message, variant: "destructive" }); }
+  function openEdit(b: BonusRow) {
+    const m = manualOf(b);
+    setEdit({ id: b.id, v: Object.fromEntries(BONUS_EDIT.map((f) => [f.key, m[f.key] === undefined ? "" : String(m[f.key])])) as Record<BonusEditKey, string> });
   }
+  async function saveEdit(b: BonusRow, v: Record<BonusEditKey, string> | null) {
+    try {
+      const r = await put(`/bonuses/${b.id}`, { manualAmounts: v }) as BonusRow;
+      toast({ title: v ? "控除を直しました" : "自動計算に戻しました", description: `差引は ${yen(r.netAmount)} です。確かめてから「確定」してください。` });
+      setEdit(null);
+      reload();
+    } catch (e) { toast({ title: "直せませんでした", description: (e as Error).message, variant: "destructive" }); }
+  }
+  /** 金額。0 は「-」、手で直した額は印を付ける */
+  const ded = (b: BonusRow, k: BonusEditKey) => {
+    const n = b[k];
+    return <>{n === null ? <span className="text-red-600">未計算</span> : n === 0 ? "-" : yen(n)}
+      {manualOf(b)[k] !== undefined && <span className="block text-xs text-amber-700 dark:text-amber-400">手入力</span>}</>;
+  };
   return (
     <Card>
       <CardHeader><CardTitle className="text-base">賞与</CardTitle>
         <CardDescription>標準賞与額＝1,000円未満切り捨て。上限は健康保険＝年度（4月〜翌3月）の累計573万円、厚生年金＝1回150万円。雇用保険は賞与の額×料率。
-          雇用保険が無い人は「-」と出ます。所得税は「賞与に対する源泉徴収税額の算出率の表」（会社設定に入れる）× 社会保険料控除後の賞与。前月に給与が無い・賞与が前月の給与の10倍を超えるときは月額表で計算します（所得税法186条）。
+          引かない控除は「-」と出ます。金額が手元の明細と違うときは、行の「直す」で控除を1つずつ直せます。所得税は「賞与に対する源泉徴収税額の算出率の表」（会社設定に入れる）× 社会保険料控除後の賞与。前月に給与が無い・賞与が前月の給与の10倍を超えるときは月額表で計算します（所得税法186条）。
           {data && !data.hasRateTable && <strong className="text-red-600">　算出率の表が会社設定に入っていません。</strong>}</CardDescription></CardHeader>
       <CardContent className="space-y-3">
         <div className="flex gap-2 items-center"><YearInput value={year} onChange={setYear} />
@@ -449,16 +474,28 @@ function BonusTab() {
         <div className="overflow-auto"><table className="min-w-full">
           <thead><tr>{["氏名", "支給日", "賞与", "標準賞与額（健保/厚年）", "健保", "子育て支援金", "厚年", "雇用保険", "所得税", "差引", "状態", ""].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody>{data?.bonuses.map((b) => (
-            <tr key={b.id}><td className={td}>{b.employeeName}</td><td className={td}>{b.payDate}</td><td className={tdn}>{yen(b.amount)}</td>
-              <td className={tdn}>{yen(b.healthStandard)} / {yen(b.pensionStandard)}</td><td className={tdn}>{yen(b.healthInsurance)}</td><td className={tdn}>{yen(b.childcareSupportContribution)}</td>
-              <td className={tdn}>{yen(b.pension)}</td><td className={tdn}>{b.employmentInsurance > 0 ? yen(b.employmentInsurance) : "-"}
-                {b.status !== "confirmed" && (b.employmentInsurance > 0 || b.skipEmploymentInsurance) &&
-                  <button type="button" className="block ml-auto text-xs text-blue-700 dark:text-blue-300 underline" onClick={() => setSkipEi(b, !b.skipEmploymentInsurance)}>{b.skipEmploymentInsurance ? "引くに戻す" : "引かない"}</button>}</td>
-              <td className={tdn}>{b.incomeTax === null ? <span className="text-red-600">未計算</span> : yen(b.incomeTax)}{b.incomeTaxMethod === "monthly" && "（月額表）"}</td>
+            <Fragment key={b.id}><tr><td className={td}>{b.employeeName}</td><td className={td}>{b.payDate}</td><td className={tdn}>{yen(b.amount)}</td>
+              <td className={tdn}>{yen(b.healthStandard)} / {yen(b.pensionStandard)}</td>
+              <td className={tdn}>{ded(b, "healthInsurance")}</td><td className={tdn}>{ded(b, "childcareSupportContribution")}</td>
+              <td className={tdn}>{ded(b, "pension")}</td><td className={tdn}>{ded(b, "employmentInsurance")}</td>
+              <td className={tdn}>{ded(b, "incomeTax")}{b.incomeTaxMethod === "monthly" && "（月額表）"}</td>
               <td className={tdn}>{yen(b.netAmount)}</td><td className={td}>{b.status === "confirmed" ? "確定" : "未確定"}</td>
               <td className={td}>{b.status === "confirmed"
                 ? <Button size="sm" variant="outline" onClick={() => act(b.id, "unconfirm")}>確定を解除</Button>
-                : <span className="flex gap-1"><Button size="sm" variant="outline" onClick={() => act(b.id, "recalc")}>再計算</Button><Button size="sm" onClick={() => act(b.id, "confirm")}>確定</Button><Button size="sm" variant="ghost" onClick={() => act(b.id, "delete")}>消す</Button></span>}</td></tr>
+                : <span className="flex gap-1"><Button size="sm" variant="outline" onClick={() => (edit?.id === b.id ? setEdit(null) : openEdit(b))}>直す</Button><Button size="sm" variant="outline" onClick={() => act(b.id, "recalc")}>再計算</Button><Button size="sm" onClick={() => act(b.id, "confirm")}>確定</Button><Button size="sm" variant="ghost" onClick={() => act(b.id, "delete")}>消す</Button></span>}</td></tr>
+            {edit?.id === b.id && b.status !== "confirmed" && <tr><td colSpan={12} className="border-b border-border/60 bg-muted/40 p-3">
+              <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void saveEdit(b, edit.v); }}>
+                <p className="text-sm">{b.employeeName} さんの賞与から引く額を直します。<strong>直したい所だけ</strong>入れてください（空欄は自動計算のまま・引かないときは 0）。所得税を空欄にすると、直したあとの保険料で計算し直します。</p>
+                <div className="flex flex-wrap items-end gap-2">
+                  {BONUS_EDIT.map((f) => <label key={f.key} className="text-sm space-y-1"><span>{f.label}</span>
+                    <Input className="w-28 text-right" inputMode="numeric" value={edit.v[f.key]} placeholder={manualOf(b)[f.key] === undefined && b[f.key] !== null ? `自動 ${Number(b[f.key]).toLocaleString("ja-JP")}` : "自動"}
+                      onChange={(e) => { const t = e.target.value.replace(/[^\d]/g, ""); setEdit((p) => p && ({ ...p, v: { ...p.v, [f.key]: t } })); }} /></label>)}
+                  <Button type="submit" size="sm">この額で直す</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}>やめる</Button>
+                  {b.manualAmounts && <Button type="button" size="sm" variant="outline" onClick={() => saveEdit(b, null)}>すべて自動計算に戻す</Button>}
+                </div>
+              </form></td></tr>}
+            </Fragment>
           ))}</tbody></table></div>
       </CardContent>
     </Card>
